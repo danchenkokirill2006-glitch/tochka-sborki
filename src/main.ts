@@ -1,8 +1,6 @@
 import { makeBaseObjects, makeReferenceObjects } from './task-layouts'
 import './style.css'
 import { mountAiChat } from './ai-chat'
-let disposeHero: (() => void) | undefined
-let heroGeneration = 0
 import { toBlob } from 'html-to-image'
 import { evaluateProject, projects, starterFor, exerciseSpecs, ASSIGNMENT_VERSION, type Evaluation } from './assignments'
 import { allTaskMaterialSources, materialFor, taskMaterials, type TaskMaterial } from './task-assets'
@@ -168,13 +166,22 @@ const tasks: Task[] = [
   },
 ]
 
-let screen: Screen = 'home'
-const legalFromHash = (): LegalPage | null => {
-  const value = window.location.hash.replace(/^#\//, '')
-  return value in legalDocuments ? value as LegalPage : null
+type AppRoute = { screen: Screen; legalPage: LegalPage | null; task?: Task }
+function parseRoute(hash = window.location.hash): AppRoute {
+  const [path, taskId] = hash.replace(/^#\//, '').split('/')
+  if (path in legalDocuments) return { screen: 'home', legalPage: path as LegalPage }
+  if (path === 'editor') {
+    const task = tasks.find(item => item.id === taskId)
+    if (task) return { screen: 'editor', legalPage: null, task }
+  }
+  const screens: Screen[] = ['home', 'courses', 'tasks', 'assistant', 'progress', 'profile']
+  return { screen: screens.includes(path as Screen) ? path as Screen : 'home', legalPage: null }
 }
-let legalPage: LegalPage | null = legalFromHash()
-let selectedTask = tasks[0]
+const initialRoute = parseRoute()
+let screen: Screen = initialRoute.screen
+let legalPage: LegalPage | null = initialRoute.legalPage
+let selectedTask = initialRoute.task ?? tasks[0]
+const setRoute = (route: string) => window.history.pushState(null, '', `#/${route}`)
 let mobileEditorView: 'canvas' | 'add' | 'properties' | 'layers' = 'canvas'
 let briefOpen = true
 let selectedId: string | null = null
@@ -206,15 +213,6 @@ const LEGACY_PROFILE_STORAGE_KEY = 'tochka-sborki:profile'
 const LEGACY_THEME_STORAGE_KEY = 'tochka-sborki:theme:v3'
 const LEGACY_SUBSCRIPTION_STORAGE_KEY = 'tochka-sborki:subscription:v1'
 
-const FEATURE_IMAGES = {
-  composition: new URL('./assets/composition.png', import.meta.url).href,
-  color: new URL('./assets/color.png', import.meta.url).href,
-  typography: new URL('./assets/typography.png', import.meta.url).href,
-  ai: new URL('./assets/ai.png', import.meta.url).href,
-  interactive: new URL('./assets/interactive.png', import.meta.url).href,
-  progress: new URL('./assets/progress.png', import.meta.url).href,
-}
-const HERO_SCULPTURE_SRC = new URL('./assets/hero-sculpture.png', import.meta.url).href
 
 type ProfileData = { name: string; role: string; photo: string }
 type UserAccount = {
@@ -450,13 +448,16 @@ function updateDraftStatus() {
 function legacyDraftKey(taskId = selectedTask.id) { return `${DRAFT_PREFIX}${currentUserId}:${taskId}` }
 function draftKey(taskId = selectedTask.id) { return `${legacyDraftKey(taskId)}:v${ASSIGNMENT_VERSION}` }
 function briefDismissedKey(taskId = selectedTask.id) { return `${BRIEF_DISMISSED_PREFIX}${currentUserId}:${taskId}:v${ASSIGNMENT_VERSION}` }
+const sessionDrafts = new Map<string, { objects: EditorObject[]; background: string }>()
+const sessionDraftKey = (userId: string, taskId: string) => `${userId}:${taskId}:v${ASSIGNMENT_VERSION}`
 
 function hasDraft(taskId: string) {
-  return Boolean(safeStorageGet(draftKey(taskId)))
+  return sessionDrafts.has(sessionDraftKey(currentUserId, taskId)) || Boolean(safeStorageGet(draftKey(taskId)))
 }
 
 function saveDraft() {
   window.clearTimeout(draftSaveTimer)
+  sessionDrafts.set(sessionDraftKey(currentUserId, selectedTask.id), { objects: objects.map(item => ({ ...item })), background: posterBackground })
   if (getConsentChoice() !== 'accepted') {
     draftSaveStatus = 'session'
     updateDraftStatus()
@@ -480,6 +481,14 @@ function scheduleDraftSave() {
 }
 
 function loadDraft(legacy = false) {
+  if (!legacy) {
+    const session = sessionDrafts.get(sessionDraftKey(currentUserId, selectedTask.id))
+    if (session) {
+      objects = session.objects.map((item, index) => normalizeEditorObject(item, index)).filter((item): item is EditorObject => item !== null)
+      posterBackground = session.background
+      return true
+    }
+  }
   try {
     const raw = safeStorageGet(legacy ? legacyDraftKey() : draftKey())
     if (!raw) return false
@@ -791,12 +800,17 @@ function notify(message: string) {
 function goHome() {
   if (screen === 'editor') saveDraft()
   screen = 'home'
+  legalPage = null
+  setRoute('home')
   selectedId = null
   render()
 }
 
 function openTask(task: Task) {
+  if (screen === 'editor') saveDraft()
   selectedTask = task
+  legalPage = null
+  setRoute(`editor/${task.id}`)
   mobileEditorView = 'canvas'
   briefOpen = safeStorageGet(briefDismissedKey(task.id)) !== 'closed'
   screen = 'editor'
@@ -816,10 +830,8 @@ function openTask(task: Task) {
 }
 
 function render() {
-  disposeHero?.(); disposeHero = undefined
   const isEditor = screen === 'editor' && !legalPage
   document.body.classList.toggle('editor-open', isEditor)
-  const generation = ++heroGeneration
   workspaceObserver?.disconnect()
   const views: Record<Exclude<Screen, 'editor'>, () => string> = {
     home: renderHome,
@@ -835,10 +847,6 @@ function render() {
   if (main && !isEditor) main.insertAdjacentHTML('beforeend', renderSiteFooter())
   document.title = legalPage ? `${legalDocuments[legalPage].title} — Точка сборки` : 'Точка сборки — обучение графическому дизайну'
   bindEvents()
-  const heroHost = app.querySelector<HTMLElement>('[data-hero-scene]')
-  if (heroHost) void import('./hero3d').then(({mountHeroScene}) => {
-    if (generation === heroGeneration && heroHost.isConnected) disposeHero = mountHeroScene(heroHost)
-  }).catch(() => { /* Static fallback remains visible. */ })
   if (isEditor) fitTextBoxes()
   requestAnimationFrame(() => {
     app.querySelectorAll('.reveal').forEach((el) => el.classList.add('is-visible'))
@@ -875,6 +883,9 @@ function renderPageHeader(kicker: string, title: string, description: string, ac
 }
 
 function renderHome() {
+  const demoTask = tasks[0]
+  const demoProject = projects[demoTask.id]
+  const demoMaterial = taskMaterials[demoTask.id]?.find(item => item.kind === 'photo')
   return `
     <main class="shell home-shell">
       ${renderSiteHeader('home')}
@@ -895,10 +906,16 @@ function renderHome() {
           </div>
         </div>
 
-        <div class="hero-visual" data-hero-scene>
-          <span class="hero-orbit hero-orbit-a" aria-hidden="true"></span>
-          <span class="hero-orbit hero-orbit-b" aria-hidden="true"></span>
-          <img class="hero-sculpture" src="${HERO_SCULPTURE_SRC}" alt="" aria-hidden="true">
+        <div class="hero-visual" aria-label="Пример учебного проекта по композиции">
+          <div class="hero-demo">
+            <div class="hero-demo-toolbar"><span>УЧЕБНОЕ ЗАДАНИЕ</span><span>${demoTask.title.toUpperCase()}</span></div>
+            <div class="hero-demo-poster">
+              <div class="hero-demo-title"><span>${escapeHtml(demoProject.client)}</span><strong>${escapeHtml(demoProject.headline)}</strong></div>
+              ${demoMaterial ? `<img src="${escapeHtml(demoMaterial.src)}" alt="${escapeHtml(demoMaterial.name)} — материал для учебного плаката" width="430" height="440" fetchpriority="high">` : ''}
+              <p>${escapeHtml(demoMaterial?.name ?? demoProject.deliverable)}</p>
+            </div>
+            <div class="hero-demo-note"><span>СЛЕДУЮЩИЙ ШАГ</span><strong>${escapeHtml(demoTask.steps[0])}</strong></div>
+          </div>
         </div>
       </section>
 
@@ -913,18 +930,16 @@ function renderHome() {
         <div class="section-heading">
           <div>
             <div class="eyebrow"><span>02</span> ПУТЬ ОБУЧЕНИЯ</div>
-            <h2>Выберите задачу</h2>
+            <h2>Шесть учебных заданий</h2>
           </div>
-          <div class="section-side">06 МОДУЛЕЙ<br>01 → 06</div>
+          <div class="section-side">ТЕОРИЯ → ПРАКТИКА<br>6 ПРИНЦИПОВ ДИЗАЙНА</div>
         </div>
 
         <div class="feature-grid">
-          ${renderFeatureCard('composition', 'Композиция', 'Научись выстраивать гармоничные макеты.', 'courses', '01')}
-          ${renderFeatureCard('color', 'Цвет', 'Работа с цветом и настроением композиции.', 'courses', '02')}
-          ${renderFeatureCard('typography', 'Типографика', 'Сила шрифта в визуальной иерархии.', 'courses', '03')}
-          ${renderFeatureCard('ai', 'Разбор работы', 'Проверяй плакаты по учебным критериям без ИИ.', 'assistant', '04')}
-          ${renderFeatureCard('interactive', 'Интерактивные задания', 'Собирай плакаты в редакторе, удобном для сенсорного экрана.', 'tasks', '05')}
-          ${renderFeatureCard('progress', 'Прогресс', 'Следи за своим развитием и результатами.', 'progress', '06')}
+          ${tasks.map((task, index) => {
+            const preview = taskMaterials[task.id]?.find(item => item.kind === 'photo') ?? taskMaterials[task.id]?.[0]
+            return `<article class="feature-card reveal"><button class="feature-card-link" data-task="${task.id}" aria-label="Начать задание: ${escapeHtml(task.title)}"><div class="feature-card-visual">${preview ? `<img src="${escapeHtml(preview.src)}" alt="" loading="lazy">` : ''}<span class="feature-number">${String(index + 1).padStart(2, '0')}</span></div><div class="feature-card-copy"><h3>${escapeHtml(task.title)}</h3><p>${escapeHtml(projects[task.id].focus)}</p></div><span class="feature-arrow">${uiIcon('forward')}</span></button></article>`
+          }).join('')}
         </div>
       </section>
 
@@ -963,7 +978,7 @@ function renderLegalPage(page: LegalPage) {
 
 
 function renderCourses() {
-  return `<main class="shell inner-shell">${renderPageHeader('02', 'Учись понимать.', 'Сначала разберите принцип, затем попробуйте его на рабочем поле. Теория теперь открывается отдельным полноценным материалом.', 'courses')}
+  return `<main class="shell inner-shell">${renderPageHeader('02', 'Учись понимать.', 'Сначала разберите принцип, затем попробуйте его на рабочем поле.', 'courses')}
     <section class="course-intro reveal">
       <div><span class="card-kicker">6 МОДУЛЕЙ / ТЕОРИЯ</span><h2>От принципа — к решению.</h2></div>
       <p>В каждом модуле: объяснение, ключевые приёмы, мини-чеклист и переход к практике.</p>
@@ -1006,7 +1021,7 @@ function renderAssistant() {
         <div class="assistant-item"><strong>01</strong><div><b>Найти проблему</b><small>Иерархия, баланс, ритм, интервалы и выравнивание.</small></div></div>
         <div class="assistant-item"><strong>02</strong><div><b>Объяснить принцип</b><small>Почему конкретный приём влияет на восприятие макета.</small></div></div>
         <div class="assistant-item"><strong>03</strong><div><b>Предложить следующий ход</b><small>Что изменить первым, чтобы не переделывать всё сразу.</small></div></div>
-        <div class="assistant-mini-grid"><button data-task="hierarchy"><span>${uiIcon('hierarchy')}</span><b>Проверить иерархию</b></button><button data-task="balance"><span>${uiIcon('balance')}</span><b>Проверить баланс</b></button><button data-task="rhythm"><span>${uiIcon('repeat')}</span><b>Найти ритм</b></button><button data-task="grid"><span>${uiIcon('grid')}</span><b>Проверить сетку</b></button></div>
+      <div class="assistant-mini-grid"><button data-task="hierarchy"><span>${uiIcon('hierarchy')}</span><b>Задание на иерархию</b></button><button data-task="balance"><span>${uiIcon('balance')}</span><b>Задание на баланс</b></button><button data-task="rhythm"><span>${uiIcon('repeat')}</span><b>Задание на ритм</b></button><button data-task="grid"><span>${uiIcon('grid')}</span><b>Задание на сетку</b></button></div>
       </aside>
     </section>
     <section class="assistant-bottom reveal">
@@ -1042,7 +1057,7 @@ function renderProfile() {
       </article>
       <aside class="profile-settings">
         <div class="card-kicker">НАСТРОЙКИ</div>
-        <h2>Светлая тема</h2>
+        <h2>Тема интерфейса</h2>
         <p>Интерфейс переключается между светлой и тёмной темой.${getConsentChoice() === 'accepted' ? ' Выбор сохраняется в браузере.' : ' Сейчас выбор действует до обновления страницы.'}</p>
         <button class="theme-preview-button" data-action="theme"><span class="theme-preview-icon">${uiIcon(theme === 'light' ? 'sun' : 'moon')}</span><strong>${theme === 'light' ? 'Сейчас включена светлая' : 'Сейчас включена тёмная'}</strong><span class="theme-preview-change">СМЕНИТЬ ${uiIcon('forward')}</span></button>
         <div class="subscription-card ${subscriptionActive ? 'active' : ''}">
@@ -1050,7 +1065,7 @@ function renderProfile() {
           <button class="outline-button" data-action="subscription">${subscriptionActive ? 'УПРАВЛЕНИЕ' : 'ПОДКЛЮЧИТЬ PRO'} <span>${uiIcon('forward')}</span></button>
         </div>
         <div class="profile-storage-row"><div><strong>Сохранение на устройстве</strong><p>${getConsentChoice() === 'accepted' ? 'Прогресс, черновики и настройки сохраняются в этом браузере.' : 'Изменения доступны только до обновления страницы.'}</p></div><button class="outline-button" data-consent-settings>НАСТРОИТЬ ${uiIcon('forward')}</button></div>
-        <div class="profile-account-row"><div><span>ID АККАУНТА</span><code>${currentUserId}</code></div><button class="outline-button" data-action="new-user">НОВЫЙ ПОЛЬЗОВАТЕЛЬ <span>${uiIcon('add')}</span></button></div>
+        <div class="profile-account-row"><div><label for="profile-account-select">Профиль на этом устройстве</label><select id="profile-account-select" data-account-select>${Object.values(users).map(account => `<option value="${escapeHtml(account.id)}" ${account.id === currentUserId ? 'selected' : ''}>${escapeHtml(account.profile.name)} · ${account.id.slice(0,8)}</option>`).join('')}</select></div><button class="outline-button" data-action="new-user">НОВЫЙ ПРОФИЛЬ <span>${uiIcon('add')}</span></button></div>
         <div class="profile-stat-grid">
           <div><span>МОДУЛИ</span><strong>${tasks.length}</strong></div>
           <div><span>РЕЗУЛЬТАТЫ</span><strong>${tasks.filter(t => t.score > 0).length}</strong></div>
@@ -1059,24 +1074,6 @@ function renderProfile() {
       </aside>
     </section>
   </main>`
-}
-
-function renderFeatureCard(imageKey: keyof typeof FEATURE_IMAGES, title: string, description: string, target: Exclude<Screen, 'editor'>, number: string) {
-  return `
-    <article class="feature-card reveal">
-      <button class="feature-card-link" data-screen="${target}" aria-label="Открыть ${title}">
-        <div class="feature-card-visual">
-          <img src="${FEATURE_IMAGES[imageKey]}" alt="" loading="lazy">
-          <span class="feature-number">${number}</span>
-        </div>
-        <div class="feature-card-copy">
-          <h3>${title}</h3>
-          <p>${description}</p>
-        </div>
-        <span class="feature-arrow">${uiIcon('forward')}</span>
-      </button>
-    </article>
-  `
 }
 
 function renderMaterialLibrary() {
@@ -1209,7 +1206,7 @@ function renderEditor() {
           </div>
 
           <div class="workspace-bottom">
-            <span class="save-status" data-save-status data-state="${draftSaveStatus}" role="status" aria-live="polite"><i class="live-dot"></i><span data-save-label>${draftSaveStatus === 'saving' ? 'СОХРАНЯЕМ…' : draftSaveStatus === 'error' ? 'НЕ СОХРАНЕНО' : 'СОХРАНЕНО'}</span></span>
+            <span class="save-status" data-save-status data-state="${draftSaveStatus}" role="status" aria-live="polite"><i class="live-dot"></i><span data-save-label>${({saved:'СОХРАНЕНО',saving:'СОХРАНЯЕМ…',session:'ТОЛЬКО В ЭТОМ СЕАНСЕ',error:'НЕ СОХРАНЕНО'})[draftSaveStatus]}</span></span>
             <span>660 × 930</span>
           </div>
         </section>
@@ -1652,6 +1649,7 @@ function startPanMomentum(velocityX: number, velocityY: number) {
 
 let objectClipboard: EditorObject | null = null
 document.addEventListener('keydown', event => {
+  if (document.querySelector('.modal-overlay.visible, .consent-panel:not([hidden])')) return
   if (screen !== 'editor' || (event.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) return
   if (event.code === 'Space') { event.preventDefault(); spaceHeld = true; updateWorkspace(); return }
   if ((event.ctrlKey || event.metaKey) && event.code === 'KeyZ') { event.preventDefault(); event.shiftKey ? redo() : undo(); return }
@@ -1714,11 +1712,9 @@ function bindEvents() {
       const target = element.dataset.screen as Exclude<Screen, 'editor'> | undefined
       if (!target) return
       if (screen === 'editor') saveDraft()
-      if (legalPage) {
-        legalPage = null
-        window.history.pushState(null, '', window.location.pathname + window.location.search)
-      }
+      legalPage = null
       screen = target
+      setRoute(target)
       selectedId = null
       render()
       window.scrollTo(0, 0)
@@ -1733,7 +1729,7 @@ function bindEvents() {
       if (screen === 'editor') saveDraft()
       legalPage = page
       screen = 'home'
-      window.history.pushState(null, '', `#/${page}`)
+      setRoute(page)
       render()
       window.scrollTo(0, 0)
     })
@@ -1775,8 +1771,10 @@ function bindEvents() {
       }
       if (action === 'subscription') showSubscriptionModal()
       if (action === 'new-user') {
+        if (screen === 'editor') saveDraft()
         const account = createUser()
         users[account.id] = account
+        if (getConsentChoice() === 'accepted') persistUsers()
         activateUser(account)
         applyTheme()
         screen = 'profile'
@@ -1804,6 +1802,18 @@ function bindEvents() {
         notify(saved ? 'Профиль сохранён' : getConsentChoice() !== 'accepted' ? 'Профиль изменён только на время этого сеанса. Сохранение можно включить в настройках cookies' : 'Профиль изменён, но браузер не смог его сохранить')
       }
     })
+  })
+
+  app.querySelector<HTMLSelectElement>('[data-account-select]')?.addEventListener('change', event => {
+    const select = event.currentTarget as HTMLSelectElement
+    const account = users[select.value]
+    if (!account || account.id === currentUserId) return
+    if (screen === 'editor') saveDraft()
+    activateUser(account)
+    applyTheme()
+    screen = 'profile'
+    render()
+    notify(`Открыт профиль «${account.profile.name}»`)
   })
 
   app.querySelectorAll<HTMLElement>('[data-profile-file]').forEach((element) => {
@@ -2365,6 +2375,19 @@ const THEORY_EXPANDED: Record<string, {focus: string[]; mistakes: string[]; chec
   }
 }
 
+function renderTheoryDiagram(taskId: string) {
+  const examples: Record<string, { label: string; caption: string; drawing: string }> = {
+    composition: { label: 'Композиция', caption: 'Одна крупная форма задаёт вход, меньшие поддерживают движение взгляда.', drawing: '<span class="diagram-block diagram-main"></span><span class="diagram-block diagram-support"></span><span class="diagram-block diagram-small"></span>' },
+    hierarchy: { label: 'Иерархия', caption: 'Сначала заголовок, затем пояснение и детали.', drawing: '<strong>Главное</strong><span>Пояснение</span><small>ДАТА · МЕСТО</small>' },
+    balance: { label: 'Баланс', caption: 'Крупная масса уравновешена группой меньших элементов.', drawing: '<span class="diagram-weight"></span><span class="diagram-counter"><i></i><i></i><i></i></span>' },
+    rhythm: { label: 'Ритм', caption: 'Повтор связывает формы, изменение создаёт акцент.', drawing: '<span></span><span></span><span></span><span class="diagram-break"></span><span></span>' },
+    color: { label: 'Цвет', caption: 'У каждого оттенка своя роль: фон, основа и акцент.', drawing: '<span>ФОН</span><span>ОСНОВА</span><span>АКЦЕНТ</span>' },
+    grid: { label: 'Сетка', caption: 'Поля, колонки и интервалы образуют общую систему.', drawing: '<span></span>'.repeat(12) },
+  }
+  const example = examples[taskId]
+  return example ? `<figure class="theory-example"><figcaption>${example.label}: визуальный пример</figcaption><div class="theory-diagram diagram-${taskId}" role="img" aria-label="${example.label}. ${example.caption}">${example.drawing}</div><p>${example.caption}</p></figure>` : ''
+}
+
 function showTheory(task: Task) {
   const overlay = document.createElement('div')
   overlay.className = 'modal-overlay theory-overlay'
@@ -2376,7 +2399,7 @@ function showTheory(task: Task) {
         <div><div class="modal-kicker">${task.number} / ${task.level.toUpperCase()}</div><h2>${projects[task.id].headline}</h2><p>${task.title} · ${projects[task.id].focus}</p></div>
       </div>
       <div class="theory-body">
-        <section><div class="theory-section-label">01 / ОСНОВА</div><p class="theory-lead">${task.theory[0]}</p><p class="theory-detail">${task.theory[1]}</p></section>
+        <section><div class="theory-section-label">01 / ОСНОВА</div><p class="theory-lead">${task.theory[0]}</p>${renderTheoryDiagram(task.id)}<p class="theory-detail">${task.theory[1]}</p></section>
         <section><div class="theory-section-label">02 / ГЛУБЖЕ</div><ul>${(THEORY_EXPANDED[task.id]?.focus ?? task.theory.slice(2)).map(item => `<li>${item}</li>`).join('')}</ul></section>
         <section><div class="theory-section-label">03 / ТИПИЧНЫЕ ОШИБКИ</div><div class="theory-mistakes">${(THEORY_EXPANDED[task.id]?.mistakes ?? []).map((item, index) => `<div><span>0${index + 1}</span><p>${item}</p></div>`).join('')}</div></section>
         <section><div class="theory-section-label">04 / САМОПРОВЕРКА</div><ul class="theory-checklist">${(THEORY_EXPANDED[task.id]?.check ?? []).map(item => `<li>${item}</li>`).join('')}</ul></section>
@@ -2413,6 +2436,7 @@ function wireAccessibleDialog(overlay: HTMLElement, dialog: HTMLElement, onClose
     if (event.target === overlay) close()
   })
   overlay.addEventListener('keydown', event => {
+    event.stopPropagation()
     if (event.key === 'Escape') { event.preventDefault(); close(); return }
     if (event.key !== 'Tab') return
     const focusable = Array.from(dialog.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'))
@@ -2477,19 +2501,18 @@ async function exportPoster() {
 type AiReview = {summary:string;strengths:string[];recommendations:string[]}
 type AiReviewState = 'ready' | 'not-configured' | 'unavailable' | 'limited' | 'source'
 
-async function capturePosterForReview() {
-  const poster=app.querySelector<HTMLElement>('[data-poster]')
+async function capturePosterForReview(poster: HTMLElement | null, background: string) {
   if(!poster)return null
-  await document.fonts.ready
   const clone=poster.cloneNode(true) as HTMLElement
   clone.classList.remove('show-grid','accepting-material')
   clone.querySelectorAll('.resize-handle,.poster-info').forEach(node=>node.remove())
   clone.querySelectorAll('.selected').forEach(node=>node.classList.remove('selected'))
   clone.style.cssText+=';width:660px!important;height:930px!important;position:relative!important;left:0!important;top:0!important;transform:none!important;zoom:1!important;box-shadow:none!important;border:0!important;border-radius:0!important'
+  await document.fonts.ready
   const host=document.createElement('div')
   host.style.cssText='position:fixed;left:-10000px;top:0;width:660px;height:930px;pointer-events:none;overflow:hidden'
   host.setAttribute('aria-hidden','true');host.appendChild(clone);document.body.appendChild(host)
-  try{return await toBlob(clone,{width:660,height:930,pixelRatio:1,backgroundColor:posterBackground,style:{position:'relative',left:'0',top:'0',transform:'none',boxShadow:'none',border:'none',borderRadius:'0'}})}
+  try{return await toBlob(clone,{width:660,height:930,pixelRatio:1,backgroundColor:background,style:{position:'relative',left:'0',top:'0',transform:'none',boxShadow:'none',border:'none',borderRadius:'0'}})}
   finally{host.remove()}
 }
 
@@ -2500,6 +2523,12 @@ async function blobToDataUrl(blob:Blob) {
 async function checkWork() {
   if(checkBusy)return
   checkBusy=true
+  const taskAtStart = selectedTask
+  const taskIdAtStart = selectedTask.id
+  const userIdAtStart = currentUserId
+  const workAtStart = objects.map(item => ({ ...item }))
+  const backgroundAtStart = posterBackground
+  const posterAtStart = app.querySelector<HTMLElement>('[data-poster]')
   const button=app.querySelector<HTMLButtonElement>('[data-action="check"]')
   if(button){button.disabled=true;button.dataset.originalLabel=button.textContent??'';button.textContent='СМОТРИМ МАКЕТ…'}
   let previewUrl=''
@@ -2507,18 +2536,19 @@ async function checkWork() {
   let aiState:AiReviewState='unavailable'
   let aiErrorNote=''
   try{
-    const starter=starterFor(selectedTask.id,makeInitialObjects())
-    const result=evaluateProject(selectedTask.id,objects,starter,posterBackground,[makeInitialObjects(),makeBaseObjects(selectedTask.id)])
+    const initialObjects = makeReferenceObjects(taskIdAtStart)
+    const starter=starterFor(taskIdAtStart,initialObjects)
+    const result=evaluateProject(taskIdAtStart,workAtStart,starter,backgroundAtStart,[initialObjects,makeBaseObjects(taskIdAtStart)])
     saveDraft()
     let blob:Blob|null=null
-    try{blob=await capturePosterForReview();if(blob)previewUrl=URL.createObjectURL(blob)}catch{ /* local criteria still work if image rendering fails */ }
+    try{blob=await capturePosterForReview(posterAtStart,backgroundAtStart);if(blob)previewUrl=URL.createObjectURL(blob)}catch{ /* local criteria still work if image rendering fails */ }
     if(blob&&result.unchanged){
       aiState='source'
     }else if(blob){
       try{
         const image=await blobToDataUrl(blob)
-        const project=projects[selectedTask.id]
-        const response=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(50_000),body:JSON.stringify({taskId:selectedTask.id,brief:`${project.objective}\nФокус: ${project.focus}\nОбязательный текст: ${project.requiredCopy.join(' · ')}\nОграничения: ${project.constraints.join(' · ')}`,image})})
+        const project=projects[taskIdAtStart]
+        const response=await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(50_000),body:JSON.stringify({taskId:taskIdAtStart,brief:`${project.objective}\nФокус: ${project.focus}\nОбязательный текст: ${project.requiredCopy.join(' · ')}\nОграничения: ${project.constraints.join(' · ')}`,image})})
         const data=await response.json().catch(()=>({})) as {review?:Partial<AiReview>;error?:string;retryAfter?:number}
         if(data.error==='ai_not_configured'){aiState='not-configured'}
         else if(response.status===429){aiState='limited';aiErrorNote=data.error==='rate_limited'?`Следующий ИИ-разбор доступен через ${data.retryAfter||15} с. Проверка условий уже выполнена.`:data.error==='daily_limit'?'На сегодня использованы 8 ИИ-разборов. Проверка условий продолжает работать.':data.error==='daily_provider_limit'?'Бесплатная квота Cloudflare на сегодня исчерпана. ИИ снова заработает после её обновления. Проверка условий продолжает работать.':'ИИ-сервис занят. Проверка условий продолжает работать.'}
@@ -2526,18 +2556,20 @@ async function checkWork() {
         else aiState='unavailable'
       }catch{aiState='unavailable'}
     }
-    if(result.passed&&result.score>selectedTask.score){selectedTask.score=result.score;saveScores()}
-    showCheckModal(result,previewUrl,aiReview,aiState,aiErrorNote)
+    if (currentUserId !== userIdAtStart) { if (previewUrl) URL.revokeObjectURL(previewUrl); return }
+    if(result.passed&&result.score>taskAtStart.score){taskAtStart.score=result.score;saveScores()}
+    if (screen === 'editor' && selectedTask.id === taskIdAtStart) showCheckModal(result,previewUrl,aiReview,aiState,aiErrorNote,taskAtStart)
+    else if (previewUrl) URL.revokeObjectURL(previewUrl)
   }catch{
     if(previewUrl)URL.revokeObjectURL(previewUrl)
     notify('Не удалось завершить проверку. Макет сохранён — попробуйте ещё раз')
   }finally{
     checkBusy=false
-    if(button){button.disabled=false;button.innerHTML=`Проверить ${uiIcon('forward')}`;delete button.dataset.originalLabel}
+    if(button?.isConnected){button.disabled=false;button.innerHTML=`Проверить ${uiIcon('forward')}`;delete button.dataset.originalLabel}
   }
 }
 
-function showCheckModal(result:Evaluation,previewUrl:string,aiReview:AiReview|null,aiState:AiReviewState,aiErrorNote='') {
+function showCheckModal(result:Evaluation,previewUrl:string,aiReview:AiReview|null,aiState:AiReviewState,aiErrorNote='',task=selectedTask) {
   const overlay=document.createElement('div')
   overlay.className='modal-overlay result-overlay'
   const recommendations=aiReview?aiReview.recommendations:result.recommendations
@@ -2545,9 +2577,9 @@ function showCheckModal(result:Evaluation,previewUrl:string,aiReview:AiReview|nu
   const aiLabel=aiState==='ready'?'ИИ-РАЗБОР ГОТОВ':aiState==='not-configured'?'ИИ НЕ ПОДКЛЮЧЁН':aiState==='source'?'ИИ-РАЗБОР ПОСЛЕ ПРАВОК':'ПРОВЕРКА ПО КРИТЕРИЯМ'
   const aiNote=aiErrorNote||(aiState==='not-configured'?'Доступна самостоятельная проверка по условиям задания. Развёрнутый ИИ-разбор пока не подключён.':aiState==='unavailable'?'ИИ-разбор временно недоступен. Проверка условий задания работает независимо от него.':aiState==='source'?'ИИ-разбор появится после самостоятельной переработки макета. Исходная версия не оценивается.':'Проверка по учебным критериям дополняет визуальный разбор.')
   overlay.innerHTML=`<section class="result-modal" aria-label="Результат работы">
-    <header class="result-head"><div><div class="modal-kicker">ЗАДАНИЕ ${selectedTask.number} · ${escapeHtml(selectedTask.title.toUpperCase())}</div><h2>${result.passed?'Задание выполнено.':result.unchanged?'Это исходный макет.':'Задание пока не зачтено.'}</h2></div><button class="modal-close" data-close aria-label="Закрыть">${uiIcon('close')}</button></header>
+    <header class="result-head"><div><div class="modal-kicker">ЗАДАНИЕ ${task.number} · ${escapeHtml(task.title.toUpperCase())}</div><h2>${result.passed?'Задание выполнено.':result.unchanged?'Это исходный макет.':'Задание пока не зачтено.'}</h2></div><button class="modal-close" data-close aria-label="Закрыть">${uiIcon('close')}</button></header>
     <div class="result-grid">
-      <div class="result-poster-wrap">${previewUrl?`<img class="result-poster" src="${previewUrl}" alt="Предпросмотр готового макета">`:`<div class="result-poster-fallback">Предпросмотр макета недоступен</div>`}<a class="result-download" ${previewUrl?`href="${previewUrl}" download="tochka-sborki-${selectedTask.id}.png"`:'aria-disabled="true"'}>Скачать макет PNG ${uiIcon('forward')}</a></div>
+      <div class="result-poster-wrap">${previewUrl?`<img class="result-poster" src="${previewUrl}" alt="Предпросмотр готового макета">`:`<div class="result-poster-fallback">Предпросмотр макета недоступен</div>`}<a class="result-download" ${previewUrl?`href="${previewUrl}" download="tochka-sborki-${task.id}.png"`:'aria-disabled="true"'}>Скачать макет PNG ${uiIcon('forward')}</a></div>
       <div class="result-report"><div class="result-score-line"><div class="score-ring"><span>${result.unchanged?'—':result.score}</span><small>/100</small></div><div><div class="result-status ${result.passed?'is-pass':''}">${result.passed?'ЗАДАНИЕ ЗАЧТЕНО':'НЕ ЗАЧТЕНО'}</div><p>${result.passed ? getConsentChoice() === 'accepted' ? 'Результат сохранён в прогрессе.' : 'Результат виден в этой вкладке. Разрешите сохранение, чтобы не потерять его.' : 'В прогресс не засчитано. Выполните условия ниже и проверьте снова.'}</p></div></div>
         ${!result.passed?`<div class="submission-blockers"><strong>Что мешает зачёту</strong><ul>${result.blockers.map(item=>`<li>${escapeHtml(item)}</li>`).join('')}</ul><p>${result.unchanged?'Исходник не получает итоговую оценку. Критерии ниже показывают, что предстоит сделать.':'Баллы показывают состояние макета. Пока обязательные условия не выполнены, итог ограничен 69 баллами.'}</p></div>`:''}
         <section class="result-section"><div class="result-section-title">ПРОВЕРКА УСЛОВИЙ ЗАДАНИЯ</div><div class="analysis-list">${result.items.map(item=>`<div class="analysis-row ${item.points===20?'good':'warn'}">${uiIcon(item.points===20?'check':'warning')}<strong>${escapeHtml(item.label)}</strong><b>${item.points}/20</b><small>${escapeHtml(item.detail)}</small></div>`).join('')}</div></section>
@@ -2563,17 +2595,25 @@ function showCheckModal(result:Evaluation,previewUrl:string,aiReview:AiReview|nu
   overlay.querySelector<HTMLElement>('[data-finish]')?.addEventListener('click',()=>{
     if(!result.passed)return
     overlay.classList.remove('visible');window.setTimeout(()=>overlay.remove(),240);if(previewUrl)window.setTimeout(()=>URL.revokeObjectURL(previewUrl),30_000)
+    setRoute('tasks')
     screen='tasks';selectedId=null;render()
   })
 }
 
-function syncLegalRoute() {
-  if (window.location.hash && !window.location.hash.startsWith('#/')) return
-  const next = legalFromHash()
-  if (next === legalPage) return
+function syncRoute() {
+  const next = parseRoute()
+  if (next.screen === screen && next.legalPage === legalPage && (!next.task || next.task.id === selectedTask.id)) return
   if (screen === 'editor') saveDraft()
-  legalPage = next
-  if (next) screen = 'home'
+  legalPage = next.legalPage
+  if (next.task && (screen !== 'editor' || selectedTask.id !== next.task.id)) {
+    selectedTask = next.task
+    posterBackground = TASK_BACKGROUNDS[selectedTask.id] ?? '#f2f0e9'
+    objects = starterFor(selectedTask.id, makeInitialObjects())
+    loadDraft()
+    selectedId = null
+    showGrid = selectedTask.id === 'grid'
+  }
+  screen = next.screen
   render()
   window.scrollTo(0, 0)
 }
@@ -2584,13 +2624,19 @@ function handleConsentChange(next: ConsentChoice) {
     if (screen === 'editor') saveDraft()
   } else {
     draftSaveStatus = 'session'
+    if (screen === 'editor') sessionDrafts.set(sessionDraftKey(currentUserId, selectedTask.id), { objects: objects.map(item => ({ ...item })), background: posterBackground })
     updateDraftStatus()
   }
   render()
 }
 
-window.addEventListener('hashchange', syncLegalRoute)
-window.addEventListener('popstate', syncLegalRoute)
+if (screen === 'editor') {
+  posterBackground = TASK_BACKGROUNDS[selectedTask.id] ?? '#f2f0e9'
+  objects = starterFor(selectedTask.id, makeInitialObjects())
+  loadDraft()
+}
+window.addEventListener('hashchange', syncRoute)
+window.addEventListener('popstate', syncRoute)
 injectIconOverrides()
 render()
 mountAiChat()
