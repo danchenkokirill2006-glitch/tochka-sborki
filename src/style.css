@@ -4630,36 +4630,6 @@ html[data-theme="light"] .editor-shell .right-panel .field > span { color: #5f63
   .consent-copy p { font-size: 12px; }
 }
 
-/* A real lesson sample gives the home screen a product-specific focal point. */
-.home-shell .hero { background-image: none!important; }
-.home-shell .hero-visual { height: clamp(390px, 42vw, 560px)!important; overflow: visible!important; }
-.home-shell .hero-visual::before { content: none!important; }
-.home-shell .hero-demo {
-  width: min(100%, 470px);
-  padding: 14px;
-  color: #f0ece4;
-  background: #1d1b21;
-  border: 1px solid rgba(238,234,226,.16);
-  border-radius: 16px;
-  box-shadow: 0 24px 60px rgba(0,0,0,.24);
-  transform: rotate(1.3deg);
-}
-.hero-demo-toolbar { display:flex; justify-content:space-between; gap:12px; padding:2px 3px 12px; color:#c5bdce; font-size:10px; letter-spacing:.08em; }
-.hero-demo-toolbar span:last-child { color:#b9a2ff; }
-.hero-demo-poster { position:relative; min-height:295px; padding:21px; overflow:hidden; background:#ece7df; color:#211d21; }
-.hero-demo-title { position:relative; z-index:1; display:grid; gap:8px; max-width:76%; }
-.hero-demo-title span { font-size:10px; line-height:1.35; color:#55505a; }
-.hero-demo-title strong { font-size:clamp(34px,4vw,48px); line-height:.92; letter-spacing:-.055em; }
-.hero-demo-poster img { display:block; width:74%; height:174px; margin:13px 0 0 auto; object-fit:cover; }
-.hero-demo-poster>p { margin:9px 0 0; color:#4e4850; font-size:11px; }
-.hero-demo-note { display:grid; grid-template-columns:104px 1fr; gap:8px 14px; align-items:start; padding:14px 3px 2px; }
-.hero-demo-note span { color:#b9a2ff; font-size:10px; letter-spacing:.08em; }
-.hero-demo-note strong { color:#f0ece4; font-size:12px; line-height:1.45; font-weight:550; }
-html[data-theme="light"] .hero-demo { color:#24202a; background:#fff; border-color:rgba(39,32,58,.15); box-shadow:0 24px 60px rgba(46,36,70,.14); }
-html[data-theme="light"] .hero-demo-toolbar { color:#60596a; }
-html[data-theme="light"] .hero-demo-toolbar span:last-child { color:#5940aa; }
-html[data-theme="light"] .hero-demo-note span { color:#5940aa; }
-html[data-theme="light"] .hero-demo-note strong { color:#28242e; }
 .theory-example { margin:20px 0 0; padding:15px; border:1px solid rgba(126,112,151,.2); border-radius:12px; background:rgba(127,110,153,.06); }
 .theory-example figcaption { margin-bottom:13px; color:var(--ui-ink); font-size:13px; font-weight:650; }
 .theory-example>p { margin:11px 0 0; color:var(--ui-muted); font-size:12px; line-height:1.5; }
@@ -4688,28 +4658,6 @@ html[data-theme="light"] .hero-demo-note strong { color:#28242e; }
 .diagram-color span:nth-child(3) { background:#d46b45; color:#fff; }
 .diagram-grid { display:grid; grid-template-columns:repeat(4,1fr); grid-template-rows:repeat(3,20px); gap:6px; background-color:#f0ede6; background-image:linear-gradient(rgba(93,78,129,.22) 1px,transparent 1px),linear-gradient(90deg,rgba(93,78,129,.22) 1px,transparent 1px); background-size:calc(25% - 1px) 26px; background-position:16px 16px; }
 .diagram-grid span { border:1px solid rgba(93,78,129,.18); }
-@media(max-width:800px) {
-  .home-shell .hero-visual { height:clamp(350px,90vw,440px)!important; margin-top:4px!important; }
-  .home-shell .hero-demo { max-width:420px; padding:11px; }
-  .hero-demo-poster { min-height:245px; padding:16px; }
-  .hero-demo-poster img { height:139px; }
-  .hero-demo-note { grid-template-columns:90px 1fr; }
-}
-@media(max-width:480px) {
-  .home-shell .hero-visual { height:360px!important; }
-  .hero-demo-toolbar { font-size:9px; }
-  .hero-demo-poster { min-height:228px; padding:14px; }
-  .hero-demo-title strong { font-size:34px; }
-  .hero-demo-poster img { height:125px; }
-  .hero-demo-note { grid-template-columns:1fr; gap:6px; }
-}
-@media(max-width:380px) {
-  .home-shell .hero-visual { height:335px!important; }
-  .hero-demo-poster { min-height:212px; }
-  .hero-demo-title strong { font-size:30px; }
-  .hero-demo-poster img { height:112px; }
-}
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; }
-  .home-shell .hero-demo { transform:none!important; }
 }

@@ -1,6 +1,8 @@
 import { makeBaseObjects, makeReferenceObjects } from './task-layouts'
 import './style.css'
 import { mountAiChat } from './ai-chat'
+let disposeHero: (() => void) | undefined
+let heroGeneration = 0
 import { toBlob } from 'html-to-image'
 import { evaluateProject, projects, starterFor, exerciseSpecs, ASSIGNMENT_VERSION, type Evaluation } from './assignments'
 import { allTaskMaterialSources, materialFor, taskMaterials, type TaskMaterial } from './task-assets'
@@ -210,6 +212,15 @@ const CURRENT_USER_KEY = 'tochka-sborki:current-user:v1'
 const DRAFT_PREFIX = 'tochka-sborki:draft:v2:'
 const BRIEF_DISMISSED_PREFIX = 'tochka-sborki:brief-dismissed:v1:'
 const LEGACY_PROFILE_STORAGE_KEY = 'tochka-sborki:profile'
+const FEATURE_IMAGES = {
+  composition: new URL('./assets/composition.png', import.meta.url).href,
+  color: new URL('./assets/color.png', import.meta.url).href,
+  typography: new URL('./assets/typography.png', import.meta.url).href,
+  ai: new URL('./assets/ai.png', import.meta.url).href,
+  interactive: new URL('./assets/interactive.png', import.meta.url).href,
+  progress: new URL('./assets/progress.png', import.meta.url).href,
+}
+const HERO_SCULPTURE_SRC = new URL('./assets/hero-sculpture.png', import.meta.url).href
 const LEGACY_THEME_STORAGE_KEY = 'tochka-sborki:theme:v3'
 const LEGACY_SUBSCRIPTION_STORAGE_KEY = 'tochka-sborki:subscription:v1'
 
@@ -830,8 +841,10 @@ function openTask(task: Task) {
 }
 
 function render() {
+  disposeHero?.(); disposeHero = undefined
   const isEditor = screen === 'editor' && !legalPage
   document.body.classList.toggle('editor-open', isEditor)
+  const generation = ++heroGeneration
   workspaceObserver?.disconnect()
   const views: Record<Exclude<Screen, 'editor'>, () => string> = {
     home: renderHome,
@@ -847,6 +860,10 @@ function render() {
   if (main && !isEditor) main.insertAdjacentHTML('beforeend', renderSiteFooter())
   document.title = legalPage ? `${legalDocuments[legalPage].title} — Точка сборки` : 'Точка сборки — обучение графическому дизайну'
   bindEvents()
+  const heroHost = app.querySelector<HTMLElement>('[data-hero-scene]')
+  if (heroHost) void import('./hero3d').then(({mountHeroScene}) => {
+    if (generation === heroGeneration && heroHost.isConnected) disposeHero = mountHeroScene(heroHost)
+  }).catch(() => { /* Static fallback remains visible. */ })
   if (isEditor) fitTextBoxes()
   requestAnimationFrame(() => {
     app.querySelectorAll('.reveal').forEach((el) => el.classList.add('is-visible'))
@@ -883,9 +900,6 @@ function renderPageHeader(kicker: string, title: string, description: string, ac
 }
 
 function renderHome() {
-  const demoTask = tasks[0]
-  const demoProject = projects[demoTask.id]
-  const demoMaterial = taskMaterials[demoTask.id]?.find(item => item.kind === 'photo')
   return `
     <main class="shell home-shell">
       ${renderSiteHeader('home')}
@@ -906,16 +920,10 @@ function renderHome() {
           </div>
         </div>
 
-        <div class="hero-visual" aria-label="Пример учебного проекта по композиции">
-          <div class="hero-demo">
-            <div class="hero-demo-toolbar"><span>УЧЕБНОЕ ЗАДАНИЕ</span><span>${demoTask.title.toUpperCase()}</span></div>
-            <div class="hero-demo-poster">
-              <div class="hero-demo-title"><span>${escapeHtml(demoProject.client)}</span><strong>${escapeHtml(demoProject.headline)}</strong></div>
-              ${demoMaterial ? `<img src="${escapeHtml(demoMaterial.src)}" alt="${escapeHtml(demoMaterial.name)} — материал для учебного плаката" width="430" height="440" fetchpriority="high">` : ''}
-              <p>${escapeHtml(demoMaterial?.name ?? demoProject.deliverable)}</p>
-            </div>
-            <div class="hero-demo-note"><span>СЛЕДУЮЩИЙ ШАГ</span><strong>${escapeHtml(demoTask.steps[0])}</strong></div>
-          </div>
+        <div class="hero-visual" data-hero-scene>
+          <span class="hero-orbit hero-orbit-a" aria-hidden="true"></span>
+          <span class="hero-orbit hero-orbit-b" aria-hidden="true"></span>
+          <img class="hero-sculpture" src="${HERO_SCULPTURE_SRC}" alt="" aria-hidden="true">
         </div>
       </section>
 
@@ -930,20 +938,40 @@ function renderHome() {
         <div class="section-heading">
           <div>
             <div class="eyebrow"><span>02</span> ПУТЬ ОБУЧЕНИЯ</div>
-            <h2>Шесть учебных заданий</h2>
+            <h2>Выберите задачу</h2>
           </div>
-          <div class="section-side">ТЕОРИЯ → ПРАКТИКА<br>6 ПРИНЦИПОВ ДИЗАЙНА</div>
+          <div class="section-side">06 МОДУЛЕЙ<br>01 → 06</div>
         </div>
 
         <div class="feature-grid">
-          ${tasks.map((task, index) => {
-            const preview = taskMaterials[task.id]?.find(item => item.kind === 'photo') ?? taskMaterials[task.id]?.[0]
-            return `<article class="feature-card reveal"><button class="feature-card-link" data-task="${task.id}" aria-label="Начать задание: ${escapeHtml(task.title)}"><div class="feature-card-visual">${preview ? `<img src="${escapeHtml(preview.src)}" alt="" loading="lazy">` : ''}<span class="feature-number">${String(index + 1).padStart(2, '0')}</span></div><div class="feature-card-copy"><h3>${escapeHtml(task.title)}</h3><p>${escapeHtml(projects[task.id].focus)}</p></div><span class="feature-arrow">${uiIcon('forward')}</span></button></article>`
-          }).join('')}
+          ${renderFeatureCard('composition', 'Композиция', 'Научись выстраивать гармоничные макеты.', 'courses', '01')}
+          ${renderFeatureCard('color', 'Цвет', 'Работа с цветом и настроением композиции.', 'courses', '02')}
+          ${renderFeatureCard('typography', 'Типографика', 'Сила шрифта в визуальной иерархии.', 'courses', '03')}
+          ${renderFeatureCard('ai', 'Разбор работы', 'Проверяй плакаты по учебным критериям без ИИ.', 'assistant', '04')}
+          ${renderFeatureCard('interactive', 'Интерактивные задания', 'Собирай плакаты в редакторе, удобном для сенсорного экрана.', 'tasks', '05')}
+          ${renderFeatureCard('progress', 'Прогресс', 'Следи за своим развитием и результатами.', 'progress', '06')}
         </div>
       </section>
 
     </main>
+  `
+}
+
+function renderFeatureCard(imageKey: keyof typeof FEATURE_IMAGES, title: string, description: string, target: Exclude<Screen, 'editor'>, number: string) {
+  return `
+    <article class="feature-card reveal">
+      <button class="feature-card-link" data-screen="${target}" aria-label="Открыть ${title}">
+        <div class="feature-card-visual">
+          <img src="${FEATURE_IMAGES[imageKey]}" alt="" loading="lazy">
+          <span class="feature-number">${number}</span>
+        </div>
+        <div class="feature-card-copy">
+          <h3>${title}</h3>
+          <p>${description}</p>
+        </div>
+        <span class="feature-arrow">${uiIcon('forward')}</span>
+      </button>
+    </article>
   `
 }
 
